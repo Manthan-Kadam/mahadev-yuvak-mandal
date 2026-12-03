@@ -21,12 +21,15 @@ import {
   AlertCircle,
   ShieldAlert
 } from 'lucide-react';
+import { verifyAdminPin, getStoredAdminPin } from '../utils/api';
 
 export const UpiSettingsModal = ({ 
   isOpen, 
   onClose, 
   settings, 
   onSaveSettings, 
+  isAdmin = false,
+  onAdminUnlock,
   lang 
 }) => {
   if (!isOpen) return null;
@@ -38,7 +41,7 @@ export const UpiSettingsModal = ({
   const [applyToAllMembers, setApplyToAllMembers] = useState(false);
   
   // Security & Admin Authentication State
-  const [isAdminUnlocked, setIsAdminUnlocked] = useState(false);
+  const [isAdminUnlocked, setIsAdminUnlocked] = useState(Boolean(isAdmin));
   const [showPinDialog, setShowPinDialog] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
@@ -82,10 +85,13 @@ export const UpiSettingsModal = ({
   };
 
   // Verify Admin PIN to allow modifying QR or Settings
-  const handleVerifyPin = () => {
-    const validPin = settings.adminPin || '1020';
-    if (pinInput.trim() === String(validPin).trim()) {
+  const handleVerifyPin = async () => {
+    const entered = pinInput.trim();
+    const ok = await verifyAdminPin(entered, settings.adminPin || '1020');
+    if (ok) {
       setIsAdminUnlocked(true);
+      onAdminUnlock?.();
+      setFormData(prev => ({ ...prev, adminPin: prev.adminPin || getStoredAdminPin() || entered }));
       setShowPinDialog(false);
       setPinError('');
       setPinInput('');
@@ -667,7 +673,7 @@ export const UpiSettingsModal = ({
               <input
                 type={showAdminPinPlain ? 'text' : 'password'}
                 maxLength={8}
-                value={formData.adminPin || '1020'}
+                value={formData.adminPin || getStoredAdminPin() || ''}
                 onChange={(e) => setFormData({ ...formData, adminPin: e.target.value })}
                 placeholder="1020"
                 className="w-full px-3.5 py-1.5 bg-white border border-amber-300 rounded-lg text-sm font-mono tracking-widest font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-500"

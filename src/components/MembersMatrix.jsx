@@ -27,6 +27,7 @@ export const MembersMatrix = ({
   settings, 
   activeMonth, 
   lang,
+  isAdmin = false,
   onOpenPaymentModal,
   onEditMember,
   onDeleteMember,
@@ -39,6 +40,12 @@ export const MembersMatrix = ({
   const isGu = lang === 'gu';
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all'); // 'all', 'paid', 'pending'
+
+  const formatPhoneForDisplay = (phone) => {
+    if (!phone) return '';
+    if (isAdmin) return phone;
+    return phone.length >= 4 ? `******${phone.slice(-4)}` : '******';
+  };
 
   const activeMonthObj = months.find(m => m.id === activeMonth) || months[0];
 
@@ -139,8 +146,8 @@ export const MembersMatrix = ({
             </button>
           )}
 
-          {/* Quick Add Member button */}
-          {onOpenAddMember && (
+          {/* Quick Add Member button (Admin Only) */}
+          {isAdmin && onOpenAddMember && (
             <button
               onClick={onOpenAddMember}
               className="bg-orange-600 hover:bg-orange-700 active:scale-95 text-white font-bold px-3 py-1.5 rounded-lg text-xs shadow-xs transition flex items-center gap-1.5 cursor-pointer no-print"
@@ -150,8 +157,8 @@ export const MembersMatrix = ({
             </button>
           )}
 
-          {/* Archived Members Button */}
-          {onOpenArchive && (
+          {/* Archived Members Button (Admin Only) */}
+          {isAdmin && onOpenArchive && (
             <button
               onClick={onOpenArchive}
               title={isGu ? 'ડિલીટ થયેલ સભ્યોનો સુરક્ષિત હિસાબ જુઓ' : 'View Archived Members with paid records'}
@@ -167,8 +174,8 @@ export const MembersMatrix = ({
             </button>
           )}
 
-          {/* Clear / Start Fresh button */}
-          {members.length > 0 && onClearMembers && (
+          {/* Clear / Start Fresh button (Admin Only) */}
+          {isAdmin && members.length > 0 && onClearMembers && (
             <button
               onClick={onClearMembers}
               title={isGu ? 'હાલના સભ્યો સાફ કરી તમારા નવા સભ્યો ઉમેરો' : 'Clear members to start fresh'}
@@ -233,16 +240,18 @@ export const MembersMatrix = ({
               <th className="py-2.5 sm:py-3 px-2 sm:px-3 text-center min-w-[75px] sm:min-w-[95px] bg-slate-50">
                 {isGu ? 'કુલ બાકી' : 'Pending'}
               </th>
-              <th className="py-2.5 sm:py-3 px-2 sm:px-3 text-center min-w-[90px] sm:min-w-[100px] no-print">
-                {isGu ? 'એક્શન' : 'Actions'}
-              </th>
+              {isAdmin && (
+                <th className="py-2.5 sm:py-3 px-2 sm:px-3 text-center min-w-[90px] sm:min-w-[100px] no-print">
+                  {isGu ? 'એક્શન' : 'Actions'}
+                </th>
+              )}
             </tr>
           </thead>
 
           <tbody className="divide-y divide-slate-100 text-sm">
             {filteredMembers.length === 0 ? (
               <tr>
-                <td colSpan={17} className="py-16 text-center text-slate-500">
+                <td colSpan={isAdmin ? 17 : 16} className="py-16 text-center text-slate-500">
                   <div className="max-w-md mx-auto flex flex-col items-center justify-center gap-3">
                     <div className="w-12 h-12 rounded-2xl bg-orange-100 text-orange-600 flex items-center justify-center text-xl">
                       👥
@@ -259,7 +268,7 @@ export const MembersMatrix = ({
                           : (isGu ? 'શોધ શબ્દ તપાસો અથવા ફિલ્ટર બદલો.' : 'Check your search query or reset filter.')}
                       </p>
                     </div>
-                    {onOpenAddMember && (
+                    {isAdmin && onOpenAddMember && (
                       <button
                         onClick={onOpenAddMember}
                         className="mt-2 bg-orange-600 hover:bg-orange-700 text-white font-bold px-4 py-2 rounded-xl text-xs shadow-md transition flex items-center gap-2 cursor-pointer"
@@ -327,13 +336,13 @@ export const MembersMatrix = ({
                           </div>
                           {member.phone && (
                             <div className="text-xs text-slate-500 flex items-center gap-1 mt-0.5">
-                              <span>📞 {member.phone}</span>
+                              <span>📞 {formatPhoneForDisplay(member.phone)}</span>
                             </div>
                           )}
                         </div>
 
-                        {/* Quick WhatsApp Reminder Link for active month if pending */}
-                        {!isActiveMonthPaid && member.phone && (
+                        {/* Quick WhatsApp Reminder Link (Admin Only - Prevents other users from messaging members!) */}
+                        {isAdmin && !isActiveMonthPaid && member.phone && (
                           <a
                             href={createPersonalReminderUrl(member, activeMonthObj, target, settings)}
                             target="_blank"
@@ -424,32 +433,34 @@ export const MembersMatrix = ({
                       )}
                     </td>
 
-                    {/* Row Actions */}
-                    <td className="py-3 px-3 text-center no-print">
-                      <div className="flex items-center justify-center gap-1">
-                        <button
-                          onClick={() => onOpenPaymentModal(member, null)}
-                          title={isGu ? 'એકસાથે ઘણા મહિના જમા કરો (Multi-Month Pay)' : 'Pay Multiple Months'}
-                          className="p-1.5 text-orange-600 hover:text-white hover:bg-orange-600 rounded-lg transition flex items-center gap-0.5 cursor-pointer"
-                        >
-                          <Layers className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          onClick={() => onEditMember(member)}
-                          title={isGu ? 'સભ્ય સંપાદિત કરો' : 'Edit Member'}
-                          className="p-1.5 text-slate-500 hover:text-orange-600 hover:bg-orange-50 rounded-lg transition cursor-pointer"
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          onClick={() => onDeleteMember(member.id, member.name)}
-                          title={isGu ? 'સભ્ય કાઢી નાખો' : 'Delete Member'}
-                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </td>
+                    {/* Row Actions (Admin Only) */}
+                    {isAdmin && (
+                      <td className="py-3 px-3 text-center no-print">
+                        <div className="flex items-center justify-center gap-1">
+                          <button
+                            onClick={() => onOpenPaymentModal(member, null)}
+                            title={isGu ? 'એકસાથે ઘણા મહિના જમા કરો (Multi-Month Pay)' : 'Pay Multiple Months'}
+                            className="p-1.5 text-orange-600 hover:text-white hover:bg-orange-600 rounded-lg transition flex items-center gap-0.5 cursor-pointer"
+                          >
+                            <Layers className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => onEditMember(member)}
+                            title={isGu ? 'સભ્ય સંપાદિત કરો' : 'Edit Member'}
+                            className="p-1.5 text-slate-500 hover:text-orange-600 hover:bg-orange-50 rounded-lg transition cursor-pointer"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => onDeleteMember(member.id, member.name)}
+                            title={isGu ? 'સભ્ય કાઢી નાખો' : 'Delete Member'}
+                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    )}
 
                   </tr>
                 );
@@ -487,7 +498,7 @@ export const MembersMatrix = ({
                 ₹{monthlyTotals.reduce((sum, m) => sum + m.paidAmount, 0).toLocaleString('en-IN')}
               </td>
               <td className="py-3 px-3 text-center text-slate-500 bg-slate-200">-</td>
-              <td className="py-3 px-3 text-center no-print bg-slate-200"></td>
+              {isAdmin && <td className="py-3 px-3 text-center no-print bg-slate-200"></td>}
             </tr>
           </tfoot>
         </table>
@@ -498,15 +509,17 @@ export const MembersMatrix = ({
         <div className="flex items-center gap-4">
           <span className="flex items-center gap-1.5">
             <span className="w-3 h-3 rounded-full bg-emerald-500 inline-block" />
-            <span>{isGu ? 'લીલો: ફાળો જમા છે (ક્લિક કરી વિગત જુઓ/બદલો)' : 'Green: Paid'}</span>
+            <span>{isGu ? 'લીલો: ફાળો જમા છે' : 'Green: Paid'}</span>
           </span>
           <span className="flex items-center gap-1.5">
             <span className="w-3 h-3 rounded-full bg-rose-500 inline-block" />
-            <span>{isGu ? 'લાલ: ફાળો બાકી છે (ક્લિક કરી જમા કરો)' : 'Red: Pending (Click to Pay)'}</span>
+            <span>{isGu ? 'લાલ: ફાળો બાકી છે' : 'Red: Pending'}</span>
           </span>
         </div>
         <div className="text-slate-400">
-          💡 {isGu ? 'કોઈપણ ખાના પર ક્લિક કરી પેમેન્ટ નોંધી શકાય છે અથવા રસીદ વોટ્સએપ પર મોકલી શકાય છે.' : 'Click on any cell to record payment or generate WhatsApp receipt.'}
+          💡 {isAdmin
+            ? (isGu ? 'કોઈપણ ખાના પર ક્લિક કરી પેમેન્ટ નોંધી શકાય છે અથવા રસીદ વોટ્સએપ પર મોકલી શકાય છે.' : 'Click on any cell to record payment or generate WhatsApp receipt.')
+            : (isGu ? 'ફાળો જમા કરવા માટે ઉપર "UPI / QR" પર ક્લિક કરો (ફક્ત એડમિન જ હિસાબ અપડેટ કરી શકે છે).' : 'Use "UPI / QR" above to pay (Only Admin can update records).')}
         </div>
       </div>
 

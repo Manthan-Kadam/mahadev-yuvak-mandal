@@ -149,7 +149,7 @@ export const PaymentModal = ({
       // Attempt silent background send via bot first
       fetch(getApiUrl('/api/bot/send-receipt'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getAdminHeaders() },
         body: JSON.stringify({
           member: receiptMember,
           monthObj: month,
@@ -212,7 +212,7 @@ export const PaymentModal = ({
       // Attempt silent background send via bot first
       fetch(getApiUrl('/api/bot/send-multi-receipt'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getAdminHeaders() },
         body: JSON.stringify({
           member: receiptMember,
           selectedMonthObjs: selectedObjs,

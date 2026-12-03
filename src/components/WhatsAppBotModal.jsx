@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { getApiUrl } from '../utils/api';
+import { getApiUrl, getAdminHeaders, verifyAdminPin } from '../utils/api';
 import { 
   X, 
   Bot, 
@@ -24,6 +24,8 @@ export const WhatsAppBotModal = ({
   members = [], 
   activeMonthObj, 
   settings, 
+  isAdmin = false,
+  onAdminUnlock,
   lang 
 }) => {
   if (!isOpen) return null;
@@ -36,7 +38,7 @@ export const WhatsAppBotModal = ({
   const [dispatchResults, setDispatchResults] = useState(null);
 
   // Admin PIN Protection State (Only Manthan Kadam can manage the WhatsApp QR/Session)
-  const [isAdminUnlocked, setIsAdminUnlocked] = useState(false);
+  const [isAdminUnlocked, setIsAdminUnlocked] = useState(Boolean(isAdmin));
   const [showPinPrompt, setShowPinPrompt] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
@@ -44,7 +46,9 @@ export const WhatsAppBotModal = ({
   // Poll status while modal is open
   const fetchStatus = async () => {
     try {
-      const res = await fetch(getApiUrl('/api/bot/status'));
+      const res = await fetch(getApiUrl('/api/bot/status'), {
+        headers: getAdminHeaders()
+      });
       if (res.ok) {
         const data = await res.json();
         setBotStatus(data);
@@ -60,18 +64,21 @@ export const WhatsAppBotModal = ({
   };
 
   useEffect(() => {
+    setIsAdminUnlocked(Boolean(isAdmin));
     fetchStatus();
     const interval = setInterval(fetchStatus, 2000);
     return () => clearInterval(interval);
-  }, []);
+  }, [isAdmin]);
 
-  const handleVerifyPin = () => {
-    const validPin = settings?.adminPin || '1020';
-    if (pinInput.trim() === String(validPin).trim()) {
+  const handleVerifyPin = async () => {
+    const ok = await verifyAdminPin(pinInput, settings?.adminPin || '1020');
+    if (ok) {
       setIsAdminUnlocked(true);
+      onAdminUnlock?.();
       setShowPinPrompt(false);
       setPinError('');
       setPinInput('');
+      fetchStatus();
     } else {
       setPinError(isGu 
         ? '❌ ખોટો PIN! ફક્ત મંથન કદમ (એડમિન) જ WhatsApp બોટ બદલી શકે છે.' 
@@ -87,7 +94,10 @@ export const WhatsAppBotModal = ({
 
     if (!window.confirm(isGu ? 'શું તમે ખરેખર બોટ લિંક રદ કરવા માંગો છો?' : 'Disconnect WhatsApp bot?')) return;
     try {
-      await fetch(getApiUrl('/api/bot/logout'), { method: 'POST' });
+      await fetch(getApiUrl('/api/bot/logout'), {
+        method: 'POST',
+        headers: getAdminHeaders()
+      });
       fetchStatus();
     } catch (e) {
       console.error(e);
@@ -102,7 +112,10 @@ export const WhatsAppBotModal = ({
 
     setRefreshingQr(true);
     try {
-      await fetch(getApiUrl('/api/bot/refresh-qr'), { method: 'POST' });
+      await fetch(getApiUrl('/api/bot/refresh-qr'), {
+        method: 'POST',
+        headers: getAdminHeaders()
+      });
       await new Promise(r => setTimeout(r, 1500));
       await fetchStatus();
     } catch (e) {
@@ -131,7 +144,7 @@ export const WhatsAppBotModal = ({
     try {
       const res = await fetch(getApiUrl('/api/bot/send-reminders'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getAdminHeaders() },
         body: JSON.stringify({
           members: pendingMembers,
           monthObj: activeMonthObj,

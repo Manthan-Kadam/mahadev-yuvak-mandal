@@ -15,13 +15,14 @@ import { WhatsAppBotModal } from './components/WhatsAppBotModal';
 import { SelfJoinModal } from './components/SelfJoinModal';
 import { ArchivedMembersModal } from './components/ArchivedMembersModal';
 import { DeleteConfirmModal } from './components/DeleteConfirmModal';
+import { AdminLoginModal } from './components/AdminLoginModal';
 import { 
   loadStoredData, 
   saveToStorage, 
   exportToJsonFile, 
   exportToCsv 
 } from './utils/storage';
-import { getApiUrl } from './utils/api';
+import { getApiUrl, getStoredAdminPin, clearStoredAdminPin, setStoredAdminPin, getAdminHeaders } from './utils/api';
 import { INITIAL_MEMBERS, INITIAL_EXPENSES, INITIAL_SETTINGS, DEFAULT_MONTHS } from './data/initialData';
 
 export function App() {
@@ -57,6 +58,9 @@ export function App() {
   const [isBotModalOpen, setIsBotModalOpen] = useState(false);
   const [isSelfJoinOpen, setIsSelfJoinOpen] = useState(false);
   const [isArchiveOpen, setIsArchiveOpen] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(() => Boolean(getStoredAdminPin()));
+  const [isAdminLoginOpen, setIsAdminLoginOpen] = useState(false);
+  const [adminPromptReason, setAdminPromptReason] = useState('');
   const [deleteModalState, setDeleteModalState] = useState({
     isOpen: false,
     mode: 'single',
@@ -77,13 +81,22 @@ export function App() {
     hasLocalMutationRef.current = true;
   };
 
-  const syncDatabaseNow = async (payload) => {
+  const requireAdminAction = (reason) => {
+    if (isAdmin) return true;
+    setAdminPromptReason(reason || '');
+    setIsAdminLoginOpen(true);
+    return false;
+  };
+
+  const syncDatabaseNow = async (payload, customHeaders = null) => {
+    const headers = customHeaders || getAdminHeaders();
+    if (!headers['x-admin-pin']) return;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 15000);
     try {
       await fetch(getApiUrl('/api/sync-data'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify(payload),
         signal: controller.signal
       });
@@ -95,53 +108,79 @@ export function App() {
   };
 
   // Auto-sync with backend so all devices & users see the exact same real-time members
-  useEffect(() => {
-    let isMounted = true;
-    const fetchServerData = async () => {
-      if (isSyncingMutationRef.current || (Date.now() - lastMutationTimeRef.current < 10000)) {
-        return;
-      }
-      const seqAtStart = mutationSeqRef.current;
-      try {
-        const res = await fetch(getApiUrl('/api/data'));
-        if (res.ok) {
-          const data = await res.json();
-          if (
-            !isMounted ||
+  const fetchServerData = async (forceRefresh = false) => {
+    if (!forceRefresh && (isSyncingMutationRef.current || (Date.now() - lastMutationTimeRef.current < 10000))) {
+      return;
+    }
+    const seqAtStart = mutationSeqRef.current;
+    try {
+      const res = await fetch(getApiUrl('/api/data'), {
+        headers: getAdminHeaders()
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (
+          !forceRefresh && (
             isSyncingMutationRef.current ||
             mutationSeqRef.current !== seqAtStart ||
             (Date.now() - lastMutationTimeRef.current < 10000)
-          ) {
-            return;
+          )
+        ) {
+          return;
+        }
+        if (data) {
+          const hasValidServerDb = data.settings && Object.keys(data.settings).length > 0;
+          if (Array.isArray(data.members) && (data.members.length > 0 || hasValidServerDb)) {
+            setMembers(data.members);
           }
-          if (data) {
-            const hasValidServerDb = data.settings && Object.keys(data.settings).length > 0;
-            if (Array.isArray(data.members) && (data.members.length > 0 || hasValidServerDb)) {
-              setMembers(data.members);
-            }
-            if (Array.isArray(data.archivedMembers)) {
-              setArchivedMembers(data.archivedMembers);
-            }
-            if (Array.isArray(data.expenses) && (data.expenses.length > 0 || hasValidServerDb)) {
-              setExpenses(data.expenses);
-            }
-            if (data.settings && Object.keys(data.settings).length > 0) {
-              setSettings(prev => ({ ...prev, ...data.settings }));
-            }
+          if (Array.isArray(data.archivedMembers)) {
+            setArchivedMembers(data.archivedMembers);
+          }
+          if (Array.isArray(data.expenses) && (data.expenses.length > 0 || hasValidServerDb)) {
+            setExpenses(data.expenses);
+          }
+          if (data.settings && Object.keys(data.settings).length > 0) {
+            setSettings(prev => ({ ...prev, ...data.settings }));
           }
         }
-      } catch (e) {
-        // Fallback to local storage if offline
       }
+    } catch (e) {
+      // Fallback to local storage if offline
+    }
+  };
+
+  useEffect(() => {
+    let isMounted = true;
+    const poll = () => {
+      if (isMounted) fetchServerData(false);
     };
 
-    fetchServerData();
-    const interval = setInterval(fetchServerData, 8000);
+    poll();
+    const interval = setInterval(poll, 8000);
     return () => {
       isMounted = false;
       clearInterval(interval);
     };
   }, []);
+
+  const handleAdminUnlock = () => {
+    setIsAdmin(true);
+    setAdminPromptReason('');
+    fetchServerData(true);
+  };
+
+  const handleLockAdmin = () => {
+    clearStoredAdminPin();
+    setIsAdmin(false);
+    setIsAddMemberOpen(false);
+    setIsPaymentOpen(false);
+    setIsWhatsAppOpen(false);
+    setIsAutoReminderOpen(false);
+    setIsBotModalOpen(false);
+    setIsArchiveOpen(false);
+    setDeleteModalState({ isOpen: false, mode: 'single', member: null, totalPaid: 0 });
+    fetchServerData(true);
+  };
 
   // Sync state changes to localStorage
   useEffect(() => {
@@ -168,15 +207,15 @@ export function App() {
     saveToStorage('LANG', lang);
   }, [lang]);
 
-  // Sync state to backend database only after real user mutations (debounced)
+  // Sync state to backend database only after real Admin user mutations (debounced)
   useEffect(() => {
-    if (!hasLocalMutationRef.current) return;
+    if (!hasLocalMutationRef.current || !getStoredAdminPin()) return;
     const timer = setTimeout(async () => {
       isSyncingMutationRef.current = true;
       try {
         await fetch(getApiUrl('/api/sync-data'), {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...getAdminHeaders() },
           body: JSON.stringify({ members, archivedMembers, settings, months, expenses, activeMonth })
         });
         lastMutationTimeRef.current = Date.now();
@@ -284,6 +323,7 @@ export function App() {
   };
 
   const handleClearMembers = () => {
+    if (!requireAdminAction(isGu ? 'ફક્ત એડમિન જ યાદી સાફ કરી શકે છે.' : 'Admin only action.')) return;
     setDeleteModalState({
       isOpen: true,
       mode: 'clear',
@@ -336,6 +376,7 @@ export function App() {
   };
 
   const handleDeleteMember = (id) => {
+    if (!requireAdminAction(isGu ? 'ફક્ત એડમિન જ સભ્યને ડિલીટ કરી શકે છે.' : 'Only Admin can delete members.')) return;
     const memberToDelete = members.find(m => m.id === id);
     if (!memberToDelete) return;
 
@@ -349,7 +390,7 @@ export function App() {
   };
 
   const handleConfirmSingleDelete = async (memberToDelete) => {
-    if (!memberToDelete) return;
+    if (!memberToDelete || !isAdmin) return;
     setIsDeletingMember(true);
     markLocalMutation();
     isSyncingMutationRef.current = true;
@@ -376,6 +417,7 @@ export function App() {
     try {
       const res = await fetch(getApiUrl(`/api/members/${encodeURIComponent(id)}`), {
         method: 'DELETE',
+        headers: getAdminHeaders(),
         signal: controller.signal
       });
       if (res.ok) {
@@ -440,16 +482,23 @@ export function App() {
   };
 
   const handleOpenEditMember = (member) => {
+    if (!requireAdminAction(isGu ? 'ફક્ત એડમિન જ સભ્યની વિગત બદલી શકે છે.' : 'Only Admin can edit members.')) return;
     setEditingMember(member);
     setIsAddMemberOpen(true);
   };
 
   const handleOpenAddMember = () => {
+    if (!requireAdminAction(isGu ? 'નવા સભ્ય ઉમેરવા એડમિન લોગિન કરો (સભ્ય જાતે "✨ જાતે જોડાઓ" બટનથી જોડાઈ શકે છે).' : 'Admin login required (members can self-join via Join button).')) return;
     setEditingMember(null);
     setIsAddMemberOpen(true);
   };
 
   const handleOpenPaymentModal = (member, month) => {
+    if (!requireAdminAction(
+      isGu
+        ? 'ફક્ત એડમિન (મંથન કદમ / ખજાનચી) જ ફાળો જમા કરી શકે છે અથવા પાવતી મોકલી શકે છે. જો તમે ફાળો ભરવા માંગતા હો, તો નીચે "UPI / QR" પર ક્લિક કરો.'
+        : 'Only Admin can record payments or send WhatsApp receipts. Please click "UPI / QR" below to pay.'
+    )) return;
     setPaymentModalData({ member, month });
     setIsPaymentOpen(true);
   };
@@ -499,11 +548,13 @@ export function App() {
   };
 
   const handleAddExpense = (newExpense) => {
+    if (!isAdmin) return;
     markLocalMutation();
     setExpenses(prev => [newExpense, ...prev]);
   };
 
   const handleDeleteExpense = (id) => {
+    if (!requireAdminAction(isGu ? 'ફક્ત એડમિન જ ખર્ચ હટાવી શકે છે.' : 'Only Admin can delete expenses.')) return;
     const confirmMsg = isGu ? 'આ ખર્ચ કાઢી નાખવો છે?' : 'Delete this expense?';
     if (window.confirm(confirmMsg)) {
       markLocalMutation();
@@ -511,23 +562,41 @@ export function App() {
     }
   };
 
-  const handleSaveSettings = (newSettings, applyToAll = false) => {
+  const handleSaveSettings = async (newSettings, applyToAll = false) => {
+    if (!requireAdminAction()) return;
     markLocalMutation();
+    const prevPinHeaders = getAdminHeaders();
+    const updatedMembers = (applyToAll && newSettings.monthlyAmount)
+      ? members.map(m => ({ ...m, monthlyTarget: Number(newSettings.monthlyAmount) }))
+      : members;
+
     setSettings(newSettings);
     if (applyToAll && newSettings.monthlyAmount) {
-      setMembers(prev => prev.map(m => ({
-        ...m,
-        monthlyTarget: Number(newSettings.monthlyAmount)
-      })));
+      setMembers(updatedMembers);
+    }
+
+    await syncDatabaseNow({
+      members: updatedMembers,
+      archivedMembers,
+      settings: newSettings,
+      months,
+      expenses,
+      activeMonth
+    }, prevPinHeaders);
+
+    if (newSettings.adminPin) {
+      setStoredAdminPin(newSettings.adminPin);
     }
   };
 
   const handleUpdateMemberPhone = (memberId, newPhone) => {
+    if (!isAdmin) return;
     markLocalMutation();
     setMembers(prev => prev.map(m => m.id === memberId ? { ...m, phone: newPhone } : m));
   };
 
   const handleExportBackup = () => {
+    if (!requireAdminAction(isGu ? 'ફક્ત એડમિન જ બેકઅપ ડાઉનલોડ કરી શકે છે.' : 'Admin only action.')) return;
     exportToJsonFile({
       settings,
       members,
@@ -539,6 +608,7 @@ export function App() {
   };
 
   const handleImportBackup = (e) => {
+    if (!requireAdminAction(isGu ? 'ફક્ત એડમિન જ બેકઅપ રિસ્ટોર કરી શકે છે.' : 'Admin only action.')) return;
     const fileReader = new FileReader();
     if (e.target.files && e.target.files[0]) {
       fileReader.readAsText(e.target.files[0], "UTF-8");
@@ -563,10 +633,12 @@ export function App() {
   };
 
   const handleExportCsvData = () => {
+    if (!requireAdminAction(isGu ? 'ફક્ત એડમિન જ CSV ડાઉનલોડ કરી શકે છે.' : 'Admin only action.')) return;
     exportToCsv(members, months, settings);
   };
 
   const handleResetDemoData = () => {
+    if (!requireAdminAction(isGu ? 'ફક્ત એડમિન જ ડેટા રીસેટ કરી શકે છે.' : 'Admin only action.')) return;
     if (window.confirm(isGu ? 'શું તમે મૂળ ડેમો ડેટા ફરીથી લોડ કરવા માંગો છો?' : 'Reset to initial sample data?')) {
       markLocalMutation();
       setMembers(INITIAL_MEMBERS);
@@ -584,11 +656,17 @@ export function App() {
         settings={settings}
         lang={lang}
         setLang={setLang}
+        isAdmin={isAdmin}
+        onOpenAdminLogin={() => {
+          setAdminPromptReason('');
+          setIsAdminLoginOpen(true);
+        }}
+        onLockAdmin={handleLockAdmin}
         onOpenAddMember={handleOpenAddMember}
         onOpenSelfJoin={() => setIsSelfJoinOpen(true)}
-        onOpenWhatsAppReport={() => setIsWhatsAppOpen(true)}
-        onOpenAutoReminder={() => setIsAutoReminderOpen(true)}
-        onOpenBotModal={() => setIsBotModalOpen(true)}
+        onOpenWhatsAppReport={() => requireAdminAction() && setIsWhatsAppOpen(true)}
+        onOpenAutoReminder={() => requireAdminAction() && setIsAutoReminderOpen(true)}
+        onOpenBotModal={() => requireAdminAction() && setIsBotModalOpen(true)}
         onOpenUpiSettings={() => setIsUpiSettingsOpen(true)}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
@@ -611,13 +689,14 @@ export function App() {
           lang={lang}
         />
 
-        {/* 1st of Month Auto-Reminder Banner */}
+        {/* 1st of Month Auto-Reminder Banner (Admin Only) */}
         <MonthlyReminderBanner
           members={members}
           activeMonthObj={months.find(m => m.id === activeMonth) || months[0]}
           settings={settings}
-          onOpenAutoReminderQueue={() => setIsAutoReminderOpen(true)}
-          onOpenBotModal={() => setIsBotModalOpen(true)}
+          isAdmin={isAdmin}
+          onOpenAutoReminderQueue={() => requireAdminAction() && setIsAutoReminderOpen(true)}
+          onOpenBotModal={() => requireAdminAction() && setIsBotModalOpen(true)}
           lang={lang}
         />
 
@@ -630,12 +709,13 @@ export function App() {
             settings={settings}
             activeMonth={activeMonth}
             lang={lang}
+            isAdmin={isAdmin}
             onOpenPaymentModal={handleOpenPaymentModal}
             onEditMember={handleOpenEditMember}
             onDeleteMember={handleDeleteMember}
             onOpenAddMember={handleOpenAddMember}
             onOpenSelfJoin={() => setIsSelfJoinOpen(true)}
-            onOpenArchive={() => setIsArchiveOpen(true)}
+            onOpenArchive={() => requireAdminAction() && setIsArchiveOpen(true)}
             onClearMembers={handleClearMembers}
           />
         )}
@@ -647,6 +727,7 @@ export function App() {
             onAddExpense={handleAddExpense}
             onDeleteExpense={handleDeleteExpense}
             totalCollections={totalCollections}
+            isAdmin={isAdmin}
             lang={lang}
           />
         )}
@@ -659,6 +740,7 @@ export function App() {
             settings={settings}
             activeMonth={activeMonth}
             lang={lang}
+            isAdmin={isAdmin}
             onOpenPaymentModal={handleOpenPaymentModal}
             onDeleteMember={handleDeleteMember}
           />
@@ -692,21 +774,38 @@ export function App() {
               >
                 {isGu ? 'QR કોડ જુઓ' : 'View QR Code'}
               </button>
-              <span className="text-slate-700">•</span>
-              <button
-                onClick={handleExportBackup}
-                className="hover:text-orange-400 transition cursor-pointer text-slate-400"
-              >
-                {isGu ? 'બેકઅપ ડાઉનલોડ' : 'Download Backup'}
-              </button>
-              <span className="text-slate-700">•</span>
-              <button
-                onClick={handleResetDemoData}
-                className="text-slate-500 hover:text-rose-400 transition cursor-pointer text-[11px]"
-                title="Reset to sample data"
-              >
-                {isGu ? 'ડેમો ડેટા રીસેટ' : 'Reset Sample Data'}
-              </button>
+              {isAdmin ? (
+                <>
+                  <span className="text-slate-700">•</span>
+                  <button
+                    onClick={handleExportBackup}
+                    className="hover:text-orange-400 transition cursor-pointer text-slate-400"
+                  >
+                    {isGu ? 'બેકઅપ ડાઉનલોડ' : 'Download Backup'}
+                  </button>
+                  <span className="text-slate-700">•</span>
+                  <button
+                    onClick={handleResetDemoData}
+                    className="text-slate-500 hover:text-rose-400 transition cursor-pointer text-[11px]"
+                    title="Reset to sample data"
+                  >
+                    {isGu ? 'ડેમો ડેટા રીસેટ' : 'Reset Sample Data'}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className="text-slate-700">•</span>
+                  <button
+                    onClick={() => {
+                      setAdminPromptReason('');
+                      setIsAdminLoginOpen(true);
+                    }}
+                    className="hover:text-orange-400 transition cursor-pointer text-slate-400"
+                  >
+                    {isGu ? '🔐 એડમિન લોગિન' : '🔐 Admin Login'}
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
@@ -778,65 +877,81 @@ export function App() {
       </footer>
 
       {/* Modals */}
-      <PaymentModal
-        isOpen={isPaymentOpen}
-        onClose={() => setIsPaymentOpen(false)}
-        member={paymentModalData.member}
-        month={paymentModalData.month}
-        months={months}
-        settings={settings}
-        lang={lang}
-        onSavePayment={handleSavePayment}
-        onSaveMultiPayment={handleSaveMultiMonthPayment}
-        onUpdateMemberPhone={handleUpdateMemberPhone}
-      />
+      {isAdmin && isPaymentOpen && (
+        <PaymentModal
+          isOpen={isPaymentOpen}
+          onClose={() => setIsPaymentOpen(false)}
+          member={paymentModalData.member}
+          month={paymentModalData.month}
+          months={months}
+          settings={settings}
+          lang={lang}
+          onSavePayment={handleSavePayment}
+          onSaveMultiPayment={handleSaveMultiMonthPayment}
+          onUpdateMemberPhone={handleUpdateMemberPhone}
+        />
+      )}
 
-      <AddMemberModal
-        isOpen={isAddMemberOpen}
-        onClose={() => setIsAddMemberOpen(false)}
-        onSaveMember={handleSaveMember}
-        onBulkAddMembers={handleBulkAddMembers}
-        editingMember={editingMember}
-        defaultMonthlyAmount={settings.monthlyAmount}
-        lang={lang}
-      />
+      {isAdmin && isAddMemberOpen && (
+        <AddMemberModal
+          isOpen={isAddMemberOpen}
+          onClose={() => setIsAddMemberOpen(false)}
+          onSaveMember={handleSaveMember}
+          onBulkAddMembers={handleBulkAddMembers}
+          editingMember={editingMember}
+          defaultMonthlyAmount={settings.monthlyAmount}
+          lang={lang}
+        />
+      )}
 
-      <WhatsAppAutomationModal
-        isOpen={isWhatsAppOpen}
-        onClose={() => setIsWhatsAppOpen(false)}
-        members={members}
-        months={months}
-        expenses={expenses}
-        settings={settings}
-        activeMonth={activeMonth}
-        lang={lang}
-      />
+      {isAdmin && isWhatsAppOpen && (
+        <WhatsAppAutomationModal
+          isOpen={isWhatsAppOpen}
+          onClose={() => setIsWhatsAppOpen(false)}
+          members={members}
+          months={months}
+          expenses={expenses}
+          settings={settings}
+          activeMonth={activeMonth}
+          lang={lang}
+        />
+      )}
 
-      <UpiSettingsModal
-        isOpen={isUpiSettingsOpen}
-        onClose={() => setIsUpiSettingsOpen(false)}
-        settings={settings}
-        onSaveSettings={handleSaveSettings}
-        lang={lang}
-      />
+      {isUpiSettingsOpen && (
+        <UpiSettingsModal
+          isOpen={isUpiSettingsOpen}
+          onClose={() => setIsUpiSettingsOpen(false)}
+          settings={settings}
+          onSaveSettings={handleSaveSettings}
+          isAdmin={isAdmin}
+          onAdminUnlock={handleAdminUnlock}
+          lang={lang}
+        />
+      )}
 
-      <AutoReminderQueueModal
-        isOpen={isAutoReminderOpen}
-        onClose={() => setIsAutoReminderOpen(false)}
-        members={members}
-        activeMonthObj={months.find(m => m.id === activeMonth) || months[0]}
-        settings={settings}
-        lang={lang}
-      />
+      {isAdmin && isAutoReminderOpen && (
+        <AutoReminderQueueModal
+          isOpen={isAutoReminderOpen}
+          onClose={() => setIsAutoReminderOpen(false)}
+          members={members}
+          activeMonthObj={months.find(m => m.id === activeMonth) || months[0]}
+          settings={settings}
+          lang={lang}
+        />
+      )}
 
-      <WhatsAppBotModal
-        isOpen={isBotModalOpen}
-        onClose={() => setIsBotModalOpen(false)}
-        members={members}
-        activeMonthObj={months.find(m => m.id === activeMonth) || months[0]}
-        settings={settings}
-        lang={lang}
-      />
+      {isAdmin && isBotModalOpen && (
+        <WhatsAppBotModal
+          isOpen={isBotModalOpen}
+          onClose={() => setIsBotModalOpen(false)}
+          members={members}
+          activeMonthObj={months.find(m => m.id === activeMonth) || months[0]}
+          settings={settings}
+          isAdmin={isAdmin}
+          onAdminUnlock={handleAdminUnlock}
+          lang={lang}
+        />
+      )}
 
       <SelfJoinModal
         isOpen={isSelfJoinOpen}
@@ -847,28 +962,45 @@ export function App() {
         lang={lang}
       />
 
-      <ArchivedMembersModal
-        isOpen={isArchiveOpen}
-        onClose={() => setIsArchiveOpen(false)}
-        archivedMembers={archivedMembers}
-        onRestoreMember={handleRestoreArchivedMember}
-        onPermanentlyDeleteMember={handlePermanentlyDeleteArchivedMember}
-        months={months}
-        settings={settings}
-        lang={lang}
-      />
+      {isAdmin && isArchiveOpen && (
+        <ArchivedMembersModal
+          isOpen={isArchiveOpen}
+          onClose={() => setIsArchiveOpen(false)}
+          archivedMembers={archivedMembers}
+          onRestoreMember={handleRestoreArchivedMember}
+          onPermanentlyDeleteMember={handlePermanentlyDeleteArchivedMember}
+          months={months}
+          settings={settings}
+          lang={lang}
+        />
+      )}
 
-      <DeleteConfirmModal
-        isOpen={deleteModalState.isOpen}
-        onClose={() => !isDeletingMember && setDeleteModalState({ isOpen: false, mode: 'single', member: null, totalPaid: 0 })}
-        mode={deleteModalState.mode}
-        member={deleteModalState.member}
-        totalPaid={deleteModalState.totalPaid}
-        totalMembersCount={members.length}
-        adminPin={settings.adminPin || '1020'}
-        isProcessing={isDeletingMember}
-        onConfirmSingleDelete={handleConfirmSingleDelete}
-        onConfirmClearAll={handleConfirmClearAll}
+      {isAdmin && deleteModalState.isOpen && (
+        <DeleteConfirmModal
+          isOpen={deleteModalState.isOpen}
+          onClose={() => !isDeletingMember && setDeleteModalState({ isOpen: false, mode: 'single', member: null, totalPaid: 0 })}
+          mode={deleteModalState.mode}
+          member={deleteModalState.member}
+          totalPaid={deleteModalState.totalPaid}
+          totalMembersCount={members.length}
+          adminPin={settings.adminPin || '1020'}
+          isProcessing={isDeletingMember}
+          onConfirmSingleDelete={handleConfirmSingleDelete}
+          onConfirmClearAll={handleConfirmClearAll}
+          lang={lang}
+        />
+      )}
+
+      <AdminLoginModal
+        isOpen={isAdminLoginOpen}
+        onClose={() => {
+          setIsAdminLoginOpen(false);
+          setAdminPromptReason('');
+        }}
+        onLoginSuccess={handleAdminUnlock}
+        onOpenUpiQr={() => setIsUpiSettingsOpen(true)}
+        reasonText={adminPromptReason}
+        fallbackPin={settings.adminPin || '1020'}
         lang={lang}
       />
 

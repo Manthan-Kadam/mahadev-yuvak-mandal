@@ -4,10 +4,14 @@ export const MonthlyReminderBanner = ({
   members = [], 
   activeMonthObj, 
   settings, 
+  isAdmin = false,
   onOpenAutoReminderQueue, 
   onOpenBotModal,
   lang 
 }) => {
+  // Reminder dispatcher banner is strictly Admin-only
+  if (!isAdmin) return null;
+
   const isGu = lang === 'gu';
   const targetPerMonth = settings.monthlyAmount || 300;
 

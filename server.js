@@ -221,19 +221,61 @@ function getMemberGreeting(member) {
   }
 }
 
+// ================= ADMIN AUTH MIDDLEWARE ================= //
+function getAdminPin() {
+  try {
+    if (fs.existsSync(DB_FILE)) {
+      const data = JSON.parse(fs.readFileSync(DB_FILE, 'utf-8'));
+      if (data?.settings?.adminPin) {
+        return String(data.settings.adminPin).trim();
+      }
+    }
+  } catch (e) {}
+  return '1020';
+}
+
+function isValidAdminRequest(req) {
+  const provided = String(req.headers['x-admin-pin'] || req.body?.adminPin || '').trim();
+  const validPin = getAdminPin();
+  return Boolean(provided && provided === validPin);
+}
+
+function requireAdmin(req, res, next) {
+  if (!isValidAdminRequest(req)) {
+    return res.status(401).json({
+      error: 'અનધિકૃત પ્રયાસ! ફક્ત એડમિન (મંથન કદમ) જ આ કાર્ય કરી શકે છે.'
+    });
+  }
+  next();
+}
+
 // ================= API ENDPOINTS ================= //
 
-// 1. Check Bot Status & Get QR Code
-app.get('/api/bot/status', (req, res) => {
-  res.json({
-    connected: isConnected,
-    phone: connectedPhone,
-    qr: currentQr
+// 0. Verify Admin PIN safely on server
+app.post('/api/admin/verify', (req, res) => {
+  const { pin } = req.body || {};
+  const validPin = getAdminPin();
+  if (String(pin || '').trim() === validPin) {
+    return res.json({ valid: true });
+  }
+  return res.status(401).json({
+    valid: false,
+    error: '❌ ખોટો PIN! ફક્ત એડમિન (મંથન કદમ) જ અનલોક કરી શકે છે.'
   });
 });
 
-// 2. Disconnect / Logout Bot
-app.post('/api/bot/logout', async (req, res) => {
+// 1. Check Bot Status & Get QR Code (QR exposed to Admin only)
+app.get('/api/bot/status', (req, res) => {
+  const adminOk = isValidAdminRequest(req);
+  res.json({
+    connected: isConnected,
+    phone: adminOk ? connectedPhone : (isConnected ? 'Connected' : null),
+    qr: adminOk ? currentQr : null
+  });
+});
+
+// 2. Disconnect / Logout Bot (Admin Only)
+app.post('/api/bot/logout', requireAdmin, async (req, res) => {
   try {
     if (sock) {
       try { await sock.logout(); } catch (e) {}
@@ -252,8 +294,8 @@ app.post('/api/bot/logout', async (req, res) => {
   }
 });
 
-// 2b. Force Refresh / Regenerate WhatsApp QR Code
-app.post('/api/bot/refresh-qr', async (req, res) => {
+// 2b. Force Refresh / Regenerate WhatsApp QR Code (Admin Only)
+app.post('/api/bot/refresh-qr', requireAdmin, async (req, res) => {
   try {
     if (sock) {
       try { sock.end(); } catch (e) {}
@@ -273,8 +315,8 @@ app.post('/api/bot/refresh-qr', async (req, res) => {
   }
 });
 
-// 3. Send Single WhatsApp Message
-app.post('/api/bot/send-message', async (req, res) => {
+// 3. Send Single WhatsApp Message (Admin Only)
+app.post('/api/bot/send-message', requireAdmin, async (req, res) => {
   const { phone, message } = req.body;
   if (!isConnected || !sock) {
     return res.status(503).json({ error: 'WhatsApp bot is not connected' });
@@ -294,8 +336,8 @@ app.post('/api/bot/send-message', async (req, res) => {
   }
 });
 
-// 4. Send Reminders to Multiple Pending Members (Automated Batch Dispatch)
-app.post('/api/bot/send-reminders', async (req, res) => {
+// 4. Send Reminders to Multiple Pending Members (Admin Only)
+app.post('/api/bot/send-reminders', requireAdmin, async (req, res) => {
   const { members, monthObj, settings } = req.body;
 
   if (!isConnected || !sock) {
@@ -365,8 +407,8 @@ _હર હર મહાદેવ 🚩 ગણપતિ બાપ્પા મો
   });
 });
 
-// 5. Send Payment Confirmation Receipt Automatically
-app.post('/api/bot/send-receipt', async (req, res) => {
+// 5. Send Payment Confirmation Receipt Automatically (Admin Only)
+app.post('/api/bot/send-receipt', requireAdmin, async (req, res) => {
   const { member, monthObj, payment, settings } = req.body;
 
   if (!isConnected || !sock || !member.phone) {
@@ -402,8 +444,8 @@ _હર હર મહાદેવ 🚩 ગણપતિ બાપ્પા મો
   }
 });
 
-// 5b. Send Multi-Month Consolidated Receipt Automatically
-app.post('/api/bot/send-multi-receipt', async (req, res) => {
+// 5b. Send Multi-Month Consolidated Receipt Automatically (Admin Only)
+app.post('/api/bot/send-multi-receipt', requireAdmin, async (req, res) => {
   const { member, selectedMonthObjs = [], totalAmount, payment, settings } = req.body;
 
   if (!isConnected || !sock || !member.phone) {
@@ -444,13 +486,28 @@ _હર હર મહાદેવ 🚩 ગણપતિ બાપ્પા મો
   }
 });
 
-// 6. Get Portal Database for all clients/devices
+// 6. Get Portal Database for all clients/devices (Strips secrets & masks member phones for non-admin requests)
 app.get('/api/data', (req, res) => {
   try {
     if (fs.existsSync(DB_FILE)) {
       const content = fs.readFileSync(DB_FILE, 'utf-8');
       const data = JSON.parse(content);
       if (!data.archivedMembers) data.archivedMembers = [];
+
+      const adminOk = isValidAdminRequest(req);
+      if (data.settings && 'adminPin' in data.settings) {
+        const { adminPin, ...safeSettings } = data.settings;
+        data.settings = safeSettings;
+      }
+
+      if (!adminOk) {
+        data.members = (data.members || []).map(m => ({
+          ...m,
+          phone: m.phone && m.phone.length >= 4 ? `******${m.phone.slice(-4)}` : ''
+        }));
+        data.archivedMembers = [];
+      }
+
       return res.json(data);
     }
     res.json({ members: [], archivedMembers: [], settings: {}, months: [], expenses: [] });
@@ -491,7 +548,7 @@ app.post('/api/members/join', async (req, res) => {
       phone: cleanPhone,
       role: 'સભ્ય (Member)',
       gender: gender,
-      monthlyTarget: Number(monthlyTarget) || 300,
+      monthlyTarget: Math.max(1, Number(monthlyTarget) || 300),
       joinedDate: new Date().toISOString().split('T')[0],
       payments: {}
     };
@@ -509,7 +566,7 @@ app.post('/api/members/join', async (req, res) => {
 `🚩 *${data.settings?.mandalName || 'શ્રી મહાદેવ યુવક મંડળ'}* 🚩
 ગણેશ મહોત્સવ ${data.settings?.year || '૨૦૨૬-૨૦૨૭'}
 
-નમસ્તે ${newMember.name} ${greeting}! 🙏
+નમસ્તે ${greeting.displayName}! 🙏
 
 તમે શ્રી મહાદેવ યુવક મંડળમાં સભ્ય તરીકે સફળતાપૂર્વક જોડાઈ ગયા છો. 
 તમારો માસિક ફાળો લક્ષ્યાંક ₹${newMember.monthlyTarget} નોંધાયેલ છે.
@@ -523,14 +580,22 @@ app.post('/api/members/join', async (req, res) => {
       }
     }
 
-    res.json({ success: true, member: newMember, allMembers: data.members });
+    const adminOk = isValidAdminRequest(req);
+    const responseMembers = adminOk
+      ? data.members
+      : data.members.map(m => ({
+          ...m,
+          phone: m.phone && m.phone.length >= 4 ? `******${m.phone.slice(-4)}` : ''
+        }));
+
+    res.json({ success: true, member: newMember, allMembers: responseMembers });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// 8. Delete Member endpoint (Smart Archive: preserves if funds > 0, discards if 0)
-app.delete('/api/members/:id', (req, res) => {
+// 8. Delete Member endpoint (Admin Only • Smart Archive: preserves if funds > 0, discards if 0)
+app.delete('/api/members/:id', requireAdmin, (req, res) => {
   try {
     const { id } = req.params;
     if (!fs.existsSync(DB_FILE)) {
@@ -581,10 +646,16 @@ app.delete('/api/members/:id', (req, res) => {
   }
 });
 
-// 9. Sync Portal Database from frontend
-app.post('/api/sync-data', (req, res) => {
+// 9. Sync Portal Database from frontend (Admin Only)
+app.post('/api/sync-data', requireAdmin, (req, res) => {
   try {
-    fs.writeFileSync(DB_FILE, JSON.stringify(req.body, null, 2), 'utf-8');
+    const existingPin = getAdminPin();
+    const payload = { ...req.body };
+    payload.settings = {
+      ...(payload.settings || {}),
+      adminPin: (payload.settings && payload.settings.adminPin) ? String(payload.settings.adminPin).trim() : existingPin
+    };
+    fs.writeFileSync(DB_FILE, JSON.stringify(payload, null, 2), 'utf-8');
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });

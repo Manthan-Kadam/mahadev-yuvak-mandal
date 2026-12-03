@@ -15,6 +15,7 @@ import {
   Heart
 } from 'lucide-react';
 import { isFemaleMember } from '../utils/whatsapp';
+import { verifyAdminPin } from '../utils/api';
 
 export const ArchivedMembersModal = ({ 
   isOpen, 
@@ -46,9 +47,9 @@ export const ArchivedMembersModal = ({
            (m.phone && m.phone.includes(q));
   });
 
-  const handlePermanentDelete = (memberId) => {
-    const validPin = settings?.adminPin || '1020';
-    if (pinInput.trim() === String(validPin).trim()) {
+  const handlePermanentDelete = async (memberId) => {
+    const ok = await verifyAdminPin(pinInput, settings?.adminPin || '1020');
+    if (ok) {
       onPermanentlyDeleteMember(memberId);
       setPinPromptMemberId(null);
       setPinInput('');

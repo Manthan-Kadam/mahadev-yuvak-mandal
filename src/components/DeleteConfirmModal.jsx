@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { X, Trash2, Archive, AlertTriangle, ShieldAlert, Lock, Loader2 } from 'lucide-react';
+import { verifyAdminPin } from '../utils/api';
 
 export const DeleteConfirmModal = ({
   isOpen,
@@ -28,9 +29,10 @@ export const DeleteConfirmModal = ({
 
   const isGu = lang === 'gu';
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
     if (mode === 'clear') {
-      if (pinInput.trim() !== String(adminPin || '1020').trim()) {
+      const ok = await verifyAdminPin(pinInput, adminPin || '1020');
+      if (!ok) {
         setPinError(
           isGu
             ? '❌ ખોટો PIN! ફક્ત એડમિન (મંથન કદમ) જ આખી યાદી સાફ કરી શકે છે.'
