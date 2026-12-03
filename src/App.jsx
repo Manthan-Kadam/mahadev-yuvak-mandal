@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Phone, Mail, Sparkles } from 'lucide-react';
 import { Header } from './components/Header';
 import { StatsOverview } from './components/StatsOverview';
@@ -14,6 +14,7 @@ import { AutoReminderQueueModal } from './components/AutoReminderQueueModal';
 import { WhatsAppBotModal } from './components/WhatsAppBotModal';
 import { SelfJoinModal } from './components/SelfJoinModal';
 import { ArchivedMembersModal } from './components/ArchivedMembersModal';
+import { DeleteConfirmModal } from './components/DeleteConfirmModal';
 import { 
   loadStoredData, 
   saveToStorage, 
@@ -27,7 +28,7 @@ export function App() {
   const [initial] = useState(() => loadStoredData());
 
   const [members, setMembers] = useState(() => {
-    return (initial.members && initial.members.length > 0) ? initial.members : INITIAL_MEMBERS;
+    return Array.isArray(initial.members) ? initial.members : INITIAL_MEMBERS;
   });
   const [archivedMembers, setArchivedMembers] = useState(() => {
     return (initial.archivedMembers && Array.isArray(initial.archivedMembers)) ? initial.archivedMembers : [];
@@ -56,21 +57,73 @@ export function App() {
   const [isBotModalOpen, setIsBotModalOpen] = useState(false);
   const [isSelfJoinOpen, setIsSelfJoinOpen] = useState(false);
   const [isArchiveOpen, setIsArchiveOpen] = useState(false);
+  const [deleteModalState, setDeleteModalState] = useState({
+    isOpen: false,
+    mode: 'single',
+    member: null,
+    totalPaid: 0
+  });
+  const [isDeletingMember, setIsDeletingMember] = useState(false);
+
+  // Sync guard refs to prevent stale background polls from overwriting local deletions/edits
+  const mutationSeqRef = useRef(0);
+  const lastMutationTimeRef = useRef(0);
+  const isSyncingMutationRef = useRef(false);
+  const hasLocalMutationRef = useRef(false);
+
+  const markLocalMutation = () => {
+    mutationSeqRef.current += 1;
+    lastMutationTimeRef.current = Date.now();
+    hasLocalMutationRef.current = true;
+  };
+
+  const syncDatabaseNow = async (payload) => {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
+    try {
+      await fetch(getApiUrl('/api/sync-data'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: controller.signal
+      });
+    } catch (e) {
+      // Local state + localStorage remain preserved if offline
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  };
 
   // Auto-sync with backend so all devices & users see the exact same real-time members
   useEffect(() => {
     let isMounted = true;
     const fetchServerData = async () => {
+      if (isSyncingMutationRef.current || (Date.now() - lastMutationTimeRef.current < 10000)) {
+        return;
+      }
+      const seqAtStart = mutationSeqRef.current;
       try {
         const res = await fetch(getApiUrl('/api/data'));
         if (res.ok) {
           const data = await res.json();
-          if (isMounted && data) {
-            if (data.members && Array.isArray(data.members) && data.members.length > 0) {
+          if (
+            !isMounted ||
+            isSyncingMutationRef.current ||
+            mutationSeqRef.current !== seqAtStart ||
+            (Date.now() - lastMutationTimeRef.current < 10000)
+          ) {
+            return;
+          }
+          if (data) {
+            const hasValidServerDb = data.settings && Object.keys(data.settings).length > 0;
+            if (Array.isArray(data.members) && (data.members.length > 0 || hasValidServerDb)) {
               setMembers(data.members);
             }
-            if (data.archivedMembers && Array.isArray(data.archivedMembers)) {
+            if (Array.isArray(data.archivedMembers)) {
               setArchivedMembers(data.archivedMembers);
+            }
+            if (Array.isArray(data.expenses) && (data.expenses.length > 0 || hasValidServerDb)) {
+              setExpenses(data.expenses);
             }
             if (data.settings && Object.keys(data.settings).length > 0) {
               setSettings(prev => ({ ...prev, ...data.settings }));
@@ -115,15 +168,24 @@ export function App() {
     saveToStorage('LANG', lang);
   }, [lang]);
 
-  // Sync state to backend database so cron job can access it even when browser is closed (debounced)
+  // Sync state to backend database only after real user mutations (debounced)
   useEffect(() => {
-    const timer = setTimeout(() => {
-      fetch(getApiUrl('/api/sync-data'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ members, archivedMembers, settings, months, expenses, activeMonth })
-      }).catch(() => {});
-    }, 2500);
+    if (!hasLocalMutationRef.current) return;
+    const timer = setTimeout(async () => {
+      isSyncingMutationRef.current = true;
+      try {
+        await fetch(getApiUrl('/api/sync-data'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ members, archivedMembers, settings, months, expenses, activeMonth })
+        });
+        lastMutationTimeRef.current = Date.now();
+      } catch (e) {
+        // Fallback to localStorage when offline
+      } finally {
+        isSyncingMutationRef.current = false;
+      }
+    }, 1500);
 
     return () => clearTimeout(timer);
   }, [members, archivedMembers, settings, months, expenses, activeMonth]);
@@ -144,6 +206,7 @@ export function App() {
 
   // Handlers
   const handleSaveMember = (memberData, id) => {
+    markLocalMutation();
     if (id) {
       // Editing
       setMembers(prev => prev.map(m => m.id === id ? { ...m, ...memberData } : m));
@@ -160,6 +223,7 @@ export function App() {
   };
 
   const handleBulkAddMembers = (newMembersList) => {
+    markLocalMutation();
     const formatted = newMembersList.map((m, idx) => ({
       id: `mem_${Date.now()}_${idx}`,
       name: m.name,
@@ -173,6 +237,7 @@ export function App() {
   };
 
   const handleSelfJoinMember = async (memberData) => {
+    markLocalMutation();
     const newMember = {
       ...memberData,
       id: `mem_${Date.now()}`,
@@ -191,6 +256,7 @@ export function App() {
       if (res.ok) {
         const data = await res.json();
         if (data.allMembers) {
+          hasLocalMutationRef.current = false;
           setMembers(data.allMembers);
         }
       } else {
@@ -199,6 +265,8 @@ export function App() {
       }
     } catch (err) {
       if (err.message && !err.message.includes('fetch')) throw err;
+    } finally {
+      lastMutationTimeRef.current = Date.now();
     }
   };
 
@@ -216,80 +284,159 @@ export function App() {
   };
 
   const handleClearMembers = () => {
-    const enteredPin = prompt(isGu 
-      ? 'સભ્યોની યાદી સાફ કરવા માટે એડમિન PIN દાખલ કરો (મંથન કદમ):' 
-      : 'Enter Admin PIN to clear list:');
-    if (enteredPin === (settings.adminPin || '1020')) {
-      const confirmMsg = isGu 
-        ? 'શું તમે ખરેખર હાલના તમામ સભ્યો હટાવીને તમારા મહાદેવ યુવક મંડળના નવા સભ્યો ઉમેરવા માંગો છો?\n(જે સભ્યોએ ફાળો ચૂકવ્યો હશે તેમનો તમામ હિસાબ સુરક્ષિત આર્કાઇવમાં સચવાઈ જશે)' 
-        : 'Clear all members from the list? (Members with paid fund records will be safely archived)';
-      if (window.confirm(confirmMsg)) {
-        const toArchive = [];
-        members.forEach(m => {
-          const totalPaid = computeMemberTotalPaid(m);
-          if (totalPaid > 0) {
-            toArchive.push({
-              ...m,
-              archivedAt: new Date().toISOString(),
-              totalPaidAtArchive: totalPaid
-            });
-          }
+    setDeleteModalState({
+      isOpen: true,
+      mode: 'clear',
+      member: null,
+      totalPaid: 0
+    });
+  };
+
+  const handleConfirmClearAll = async () => {
+    setIsDeletingMember(true);
+    markLocalMutation();
+    isSyncingMutationRef.current = true;
+
+    const toArchive = [];
+    members.forEach(m => {
+      const totalPaid = computeMemberTotalPaid(m);
+      if (totalPaid > 0) {
+        toArchive.push({
+          ...m,
+          archivedAt: new Date().toISOString(),
+          totalPaidAtArchive: totalPaid
         });
-        if (toArchive.length > 0) {
-          setArchivedMembers(prev => [...toArchive, ...prev.filter(a => !toArchive.some(t => t.id === a.id))]);
-        }
-        setMembers([]);
       }
-    } else if (enteredPin !== null) {
-      alert(isGu ? 'ખોટો PIN! ફક્ત એડમિન જ યાદી સાફ કરી શકે છે.' : 'Incorrect PIN! Only Admin can clear the list.');
+    });
+
+    const nextArchivedMembers = toArchive.length > 0
+      ? [...toArchive, ...archivedMembers.filter(a => !toArchive.some(t => t.id === a.id))]
+      : archivedMembers;
+
+    if (toArchive.length > 0) {
+      setArchivedMembers(nextArchivedMembers);
+    }
+    setMembers([]);
+
+    try {
+      await syncDatabaseNow({
+        members: [],
+        archivedMembers: nextArchivedMembers,
+        settings,
+        months,
+        expenses,
+        activeMonth
+      });
+    } finally {
+      lastMutationTimeRef.current = Date.now();
+      isSyncingMutationRef.current = false;
+      setIsDeletingMember(false);
+      setDeleteModalState({ isOpen: false, mode: 'single', member: null, totalPaid: 0 });
     }
   };
 
-  const handleDeleteMember = (id, name) => {
+  const handleDeleteMember = (id) => {
     const memberToDelete = members.find(m => m.id === id);
     if (!memberToDelete) return;
 
     const totalPaid = computeMemberTotalPaid(memberToDelete);
+    setDeleteModalState({
+      isOpen: true,
+      mode: 'single',
+      member: memberToDelete,
+      totalPaid
+    });
+  };
+
+  const handleConfirmSingleDelete = async (memberToDelete) => {
+    if (!memberToDelete) return;
+    setIsDeletingMember(true);
+    markLocalMutation();
+    isSyncingMutationRef.current = true;
+
+    const id = memberToDelete.id;
+    const totalPaid = computeMemberTotalPaid(memberToDelete);
+    const nextMembers = members.filter(m => m.id !== id);
+    let nextArchivedMembers = archivedMembers;
 
     if (totalPaid > 0) {
-      // Member has paid funds -> ARCHIVE their data so records and audit are preserved
-      const confirmMsg = isGu 
-        ? `⚠️ ${name} દ્વારા અત્યાર સુધી કુલ ₹${totalPaid} નો ફાળો જમા થયેલ છે!\n\nશું તમે આ સભ્યને સક્રિય યાદીમાંથી હટાવવા માંગો છો?\n(નોંધ: એમનો ₹${totalPaid} નો તમામ હિસાબ 'આર્કાઇવ' માં સુરક્ષિત રહેશે અને જરૂર પડે ગમે ત્યારે રિસ્ટોર કરી શકાશે.)`
-        : `⚠️ ${name} has paid a total of ₹${totalPaid}!\n\nAre you sure you want to remove them?\n(Their financial history of ₹${totalPaid} will be safely archived and can be restored anytime.)`;
-      
-      if (window.confirm(confirmMsg)) {
-        const archivedRecord = {
-          ...memberToDelete,
-          archivedAt: new Date().toISOString(),
-          totalPaidAtArchive: totalPaid
-        };
-        setArchivedMembers(prev => [archivedRecord, ...prev.filter(a => a.id !== id)]);
-        setMembers(prev => prev.filter(m => m.id !== id));
+      const archivedRecord = {
+        ...memberToDelete,
+        archivedAt: new Date().toISOString(),
+        totalPaidAtArchive: totalPaid
+      };
+      nextArchivedMembers = [archivedRecord, ...archivedMembers.filter(a => a.id !== id)];
+      setArchivedMembers(nextArchivedMembers);
+    }
+
+    setMembers(nextMembers);
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
+    try {
+      const res = await fetch(getApiUrl(`/api/members/${encodeURIComponent(id)}`), {
+        method: 'DELETE',
+        signal: controller.signal
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.members)) {
+          hasLocalMutationRef.current = false;
+          setMembers(data.members);
+        }
+        if (Array.isArray(data.archivedMembers)) {
+          setArchivedMembers(data.archivedMembers);
+        }
+      } else {
+        await syncDatabaseNow({
+          members: nextMembers,
+          archivedMembers: nextArchivedMembers,
+          settings,
+          months,
+          expenses,
+          activeMonth
+        });
       }
-    } else {
-      // Member has empty/0 fund -> DO NOT store in archive, remove completely!
-      const confirmMsg = isGu 
-        ? `શું તમે ખરેખર ${name} ને સભ્યોની યાદીમાંથી કાઢી નાખવા માંગો છો?\n(આ સભ્ય દ્વારા કોઈપણ ફાળો (₹0) જમા થયેલ નથી, તેથી એમનો ડેટા સંગ્રહ કર્યા વિના કાયમ માટે હટાવી દેવામાં આવશે.)`
-        : `Are you sure you want to delete ${name}?\n(No funds were paid (₹0), so this member will be permanently deleted without archiving.)`;
-      
-      if (window.confirm(confirmMsg)) {
-        setMembers(prev => prev.filter(m => m.id !== id));
-      }
+    } catch (err) {
+      // Even if offline or request fails, local deletion is saved in localStorage
+    } finally {
+      clearTimeout(timeoutId);
+      lastMutationTimeRef.current = Date.now();
+      isSyncingMutationRef.current = false;
+      setIsDeletingMember(false);
+      setDeleteModalState({ isOpen: false, mode: 'single', member: null, totalPaid: 0 });
     }
   };
 
   const handleRestoreArchivedMember = (archivedMember) => {
+    markLocalMutation();
     const { archivedAt, totalPaidAtArchive, ...restoredMember } = archivedMember;
-    setMembers(prev => [...prev.filter(m => m.id !== restoredMember.id), restoredMember]);
-    setArchivedMembers(prev => prev.filter(a => a.id !== archivedMember.id));
-    alert(isGu 
-      ? `✅ ${restoredMember.name} ને સફળતાપૂર્વક સભ્યોની મુખ્ય યાદીમાં પુનઃસ્થાપિત (Restore) કરવામાં આવ્યા!` 
-      : `✅ ${restoredMember.name} has been restored to the main members list!`
-    );
+    const nextMembers = [...members.filter(m => m.id !== restoredMember.id), restoredMember];
+    const nextArchived = archivedMembers.filter(a => a.id !== archivedMember.id);
+    setMembers(nextMembers);
+    setArchivedMembers(nextArchived);
+    syncDatabaseNow({
+      members: nextMembers,
+      archivedMembers: nextArchived,
+      settings,
+      months,
+      expenses,
+      activeMonth
+    });
   };
 
   const handlePermanentlyDeleteArchivedMember = (memberId) => {
-    setArchivedMembers(prev => prev.filter(a => a.id !== memberId));
+    markLocalMutation();
+    const nextArchived = archivedMembers.filter(a => a.id !== memberId);
+    setArchivedMembers(nextArchived);
+    syncDatabaseNow({
+      members,
+      archivedMembers: nextArchived,
+      settings,
+      months,
+      expenses,
+      activeMonth
+    });
   };
 
   const handleOpenEditMember = (member) => {
@@ -308,6 +455,7 @@ export function App() {
   };
 
   const handleSavePayment = (memberId, monthId, paymentData) => {
+    markLocalMutation();
     setMembers(prev => prev.map(m => {
       if (m.id === memberId) {
         return {
@@ -323,6 +471,7 @@ export function App() {
   };
 
   const handleSaveMultiMonthPayment = (memberId, monthIds, paymentData) => {
+    markLocalMutation();
     setMembers(prev => prev.map(m => {
       if (m.id === memberId) {
         const updatedPayments = { ...m.payments };
@@ -350,17 +499,20 @@ export function App() {
   };
 
   const handleAddExpense = (newExpense) => {
+    markLocalMutation();
     setExpenses(prev => [newExpense, ...prev]);
   };
 
   const handleDeleteExpense = (id) => {
     const confirmMsg = isGu ? 'આ ખર્ચ કાઢી નાખવો છે?' : 'Delete this expense?';
     if (window.confirm(confirmMsg)) {
+      markLocalMutation();
       setExpenses(prev => prev.filter(e => e.id !== id));
     }
   };
 
   const handleSaveSettings = (newSettings, applyToAll = false) => {
+    markLocalMutation();
     setSettings(newSettings);
     if (applyToAll && newSettings.monthlyAmount) {
       setMembers(prev => prev.map(m => ({
@@ -371,6 +523,7 @@ export function App() {
   };
 
   const handleUpdateMemberPhone = (memberId, newPhone) => {
+    markLocalMutation();
     setMembers(prev => prev.map(m => m.id === memberId ? { ...m, phone: newPhone } : m));
   };
 
@@ -393,6 +546,7 @@ export function App() {
         try {
           const parsed = JSON.parse(event.target.result);
           if (parsed.members && parsed.settings) {
+            markLocalMutation();
             setMembers(parsed.members);
             setExpenses(parsed.expenses || []);
             setSettings(parsed.settings);
@@ -414,6 +568,7 @@ export function App() {
 
   const handleResetDemoData = () => {
     if (window.confirm(isGu ? 'શું તમે મૂળ ડેમો ડેટા ફરીથી લોડ કરવા માંગો છો?' : 'Reset to initial sample data?')) {
+      markLocalMutation();
       setMembers(INITIAL_MEMBERS);
       setExpenses(INITIAL_EXPENSES);
       setSettings(INITIAL_SETTINGS);
@@ -505,6 +660,7 @@ export function App() {
             activeMonth={activeMonth}
             lang={lang}
             onOpenPaymentModal={handleOpenPaymentModal}
+            onDeleteMember={handleDeleteMember}
           />
         )}
 
@@ -699,6 +855,20 @@ export function App() {
         onPermanentlyDeleteMember={handlePermanentlyDeleteArchivedMember}
         months={months}
         settings={settings}
+        lang={lang}
+      />
+
+      <DeleteConfirmModal
+        isOpen={deleteModalState.isOpen}
+        onClose={() => !isDeletingMember && setDeleteModalState({ isOpen: false, mode: 'single', member: null, totalPaid: 0 })}
+        mode={deleteModalState.mode}
+        member={deleteModalState.member}
+        totalPaid={deleteModalState.totalPaid}
+        totalMembersCount={members.length}
+        adminPin={settings.adminPin || '1020'}
+        isProcessing={isDeletingMember}
+        onConfirmSingleDelete={handleConfirmSingleDelete}
+        onConfirmClearAll={handleConfirmClearAll}
         lang={lang}
       />
 

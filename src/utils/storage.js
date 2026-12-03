@@ -46,11 +46,11 @@ export const loadStoredData = () => {
       }
     }
 
-    let parsedMembers = storedMembers ? JSON.parse(storedMembers) : [];
-    if (parsedMembers.length > 0 && (parsedMembers[0]?.id === 'mem_1' || parsedMembers[0]?.name === 'રમેશભાઈ પટેલ')) {
-      parsedMembers = [];
+    let parsedMembers = storedMembers ? JSON.parse(storedMembers) : null;
+    if (parsedMembers && parsedMembers.length > 0 && (parsedMembers[0]?.id === 'mem_1' || parsedMembers[0]?.name === 'રમેશભાઈ પટેલ')) {
+      parsedMembers = INITIAL_MEMBERS;
     }
-    let members = (parsedMembers && parsedMembers.length > 0) ? parsedMembers : INITIAL_MEMBERS;
+    let members = Array.isArray(parsedMembers) ? parsedMembers : INITIAL_MEMBERS;
 
     return {
       members: members,

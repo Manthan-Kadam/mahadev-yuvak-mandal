@@ -10,7 +10,8 @@ import {
   Calendar,
   Share2,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Trash2
 } from 'lucide-react';
 import { createPersonalReminderUrl, createPaymentReceiptUrl } from '../utils/whatsapp';
 
@@ -20,7 +21,8 @@ export const MemberPassbookView = ({
   settings, 
   activeMonth, 
   lang,
-  onOpenPaymentModal 
+  onOpenPaymentModal,
+  onDeleteMember
 }) => {
   const isGu = lang === 'gu';
   const [searchTerm, setSearchTerm] = useState('');
@@ -106,18 +108,30 @@ export const MemberPassbookView = ({
                   </div>
                 </div>
 
-                {/* Quick WhatsApp Reminder if active month pending */}
-                {!isActiveMonthPaid && member.phone && (
-                  <a
-                    href={createPersonalReminderUrl(member, activeMonthObj, target, settings)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title={isGu ? 'WhatsApp Reminder મોકલો' : 'Send Reminder'}
-                    className="p-2 rounded-xl bg-emerald-50 text-emerald-600 hover:bg-emerald-600 hover:text-white transition flex-shrink-0 cursor-pointer shadow-xs"
-                  >
-                    <MessageCircle className="w-4 h-4" />
-                  </a>
-                )}
+                <div className="flex items-center gap-1.5 flex-shrink-0">
+                  {/* Quick WhatsApp Reminder if active month pending */}
+                  {!isActiveMonthPaid && member.phone && (
+                    <a
+                      href={createPersonalReminderUrl(member, activeMonthObj, target, settings)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={isGu ? 'WhatsApp Reminder મોકલો' : 'Send Reminder'}
+                      className="p-2 rounded-xl bg-emerald-50 text-emerald-600 hover:bg-emerald-600 hover:text-white transition flex-shrink-0 cursor-pointer shadow-xs"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                    </a>
+                  )}
+                  {onDeleteMember && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteMember(member.id, member.name)}
+                      title={isGu ? 'સભ્ય કાઢી નાખો' : 'Delete Member'}
+                      className="p-2 rounded-xl bg-rose-50 text-rose-500 hover:bg-rose-600 hover:text-white transition flex-shrink-0 cursor-pointer shadow-xs"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Progress Summary */}
