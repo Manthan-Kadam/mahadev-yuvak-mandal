@@ -17,6 +17,8 @@ export const ExpensesTracker = ({
   onAddExpense, 
   onDeleteExpense, 
   totalCollections, 
+  isAdmin = false,
+  onRequireAdmin,
   lang 
 }) => {
   const isGu = lang === 'gu';
@@ -136,7 +138,16 @@ export const ExpensesTracker = ({
           </div>
 
           <button
-            onClick={() => setShowAddModal(true)}
+            onClick={() => {
+              if (!isAdmin && onRequireAdmin) {
+                onRequireAdmin(
+                  isGu ? 'ફક્ત એડમિન જ નવો ખર્ચ ઉમેરી શકે છે.' : 'Only Admin can add expenses.',
+                  () => setShowAddModal(true)
+                );
+                return;
+              }
+              setShowAddModal(true);
+            }}
             className="bg-orange-600 hover:bg-orange-700 active:scale-95 text-white font-bold px-4 py-2.5 rounded-xl text-xs sm:text-sm shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
           >
             <Plus className="w-4 h-4 stroke-[2.5]" />

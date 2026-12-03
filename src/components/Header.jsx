@@ -77,36 +77,34 @@ export const Header = ({
               <span>{isGu ? 'English' : 'ગુજરાતી'}</span>
             </button>
 
-            {/* WhatsApp Group Report (Admin Only) */}
-            {isAdmin && (
-              <button
-                onClick={onOpenWhatsAppReport}
-                className="bg-emerald-500 hover:bg-emerald-600 active:scale-95 text-white font-semibold px-3 py-1.5 rounded-lg text-xs shadow-md transition flex items-center gap-1.5 cursor-pointer"
-                title={isGu ? 'વોટ્સએપ ગ્રૂપ રિપોર્ટ' : 'WhatsApp Group Report'}
-              >
-                <Share2 className="w-3.5 h-3.5" />
-                <span>{isGu ? 'વોટ્સએપ રિપોર્ટ' : 'WhatsApp Report'}</span>
-              </button>
-            )}
+            {/* WhatsApp Group Report (Visible to all, Admin PIN required to open/send) */}
+            <button
+              onClick={onOpenWhatsAppReport}
+              className="bg-emerald-500 hover:bg-emerald-600 active:scale-95 text-white font-semibold px-3 py-1.5 rounded-lg text-xs shadow-md transition flex items-center gap-1.5 cursor-pointer"
+              title={isGu ? 'વોટ્સએપ ગ્રૂપ રિપોર્ટ (Admin Only)' : 'WhatsApp Group Report (Admin Only)'}
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span>{isGu ? 'વોટ્સએપ રિપોર્ટ' : 'WhatsApp Report'}</span>
+            </button>
 
-            {/* 1st of Month Reminder Queue (Admin Only) */}
-            {isAdmin && onOpenAutoReminder && (
+            {/* 1st of Month Reminder Queue (Visible to all, Admin PIN required to send) */}
+            {onOpenAutoReminder && (
               <button
                 onClick={onOpenAutoReminder}
                 className="bg-amber-400 hover:bg-amber-300 text-amber-950 font-bold px-3 py-1.5 rounded-lg text-xs shadow-md transition flex items-center gap-1.5 cursor-pointer animate-pulse"
-                title={isGu ? '૧ તારીખ માસિક રીમાઇન્ડર' : '1st of Month Auto-Reminder'}
+                title={isGu ? '૧ તારીખ માસિક રીમાઇન્ડર (Admin Only)' : '1st of Month Auto-Reminder (Admin Only)'}
               >
                 <Bell className="w-3.5 h-3.5" />
                 <span>{isGu ? '૧ તારીખ રીમાઇન્ડર' : '1st Reminder'}</span>
               </button>
             )}
 
-            {/* Auto WhatsApp Bot Control (Admin Only) */}
-            {isAdmin && onOpenBotModal && (
+            {/* Auto WhatsApp Bot Control (Visible to all, Admin PIN required to dispatch) */}
+            {onOpenBotModal && (
               <button
                 onClick={onOpenBotModal}
                 className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3 py-1.5 rounded-lg text-xs shadow-md transition flex items-center gap-1.5 cursor-pointer border border-emerald-400/50"
-                title={isGu ? 'ઓટોમેટિક WhatsApp સેન્ડર બોટ' : 'Automatic Background WhatsApp Bot'}
+                title={isGu ? 'ઓટોમેટિક WhatsApp સેન્ડર બોટ (Admin Only)' : 'Automatic Background WhatsApp Bot (Admin Only)'}
               >
                 <Bot className="w-3.5 h-3.5" />
                 <span>{isGu ? '🤖 ઓટો બોટ' : 'Auto Bot'}</span>
@@ -135,16 +133,14 @@ export const Header = ({
               </button>
             )}
 
-            {/* Add Member Button (Admin Only) */}
-            {isAdmin && (
-              <button
-                onClick={onOpenAddMember}
-                className="bg-white text-orange-700 hover:bg-orange-50 active:scale-95 font-bold px-3.5 py-1.5 rounded-lg text-xs shadow-md transition flex items-center gap-1.5 cursor-pointer"
-              >
-                <Plus className="w-4 h-4 stroke-[2.5]" />
-                <span>{isGu ? '+ નવો સભ્ય ઉમેરો' : '+ Add Member'}</span>
-              </button>
-            )}
+            {/* Add Member Button (Visible to all, Admin PIN required to add) */}
+            <button
+              onClick={onOpenAddMember}
+              className="bg-white text-orange-700 hover:bg-orange-50 active:scale-95 font-bold px-3.5 py-1.5 rounded-lg text-xs shadow-md transition flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-4 h-4 stroke-[2.5]" />
+              <span>{isGu ? '+ નવો સભ્ય ઉમેરો' : '+ Add Member'}</span>
+            </button>
 
             {/* Admin Login / Lock Toggle */}
             {isAdmin ? (
@@ -169,15 +165,13 @@ export const Header = ({
 
             {/* More Menu / Quick Export */}
             <div className="flex items-center gap-1 bg-black/15 p-1 rounded-lg border border-white/10">
-              {isAdmin && (
-                <button 
-                  onClick={onExportCsv}
-                  title={isGu ? 'Excel / CSV ડાઉનલોડ કરો' : 'Export Excel/CSV'}
-                  className="p-1 hover:bg-white/20 rounded text-orange-100 hover:text-white transition cursor-pointer"
-                >
-                  <FileSpreadsheet className="w-4 h-4" />
-                </button>
-              )}
+              <button 
+                onClick={onExportCsv}
+                title={isGu ? 'Excel / CSV ડાઉનલોડ કરો' : 'Export Excel/CSV'}
+                className="p-1 hover:bg-white/20 rounded text-orange-100 hover:text-white transition cursor-pointer"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+              </button>
               <button 
                 onClick={handlePrint}
                 title={isGu ? 'પ્રિન્ટ કરો' : 'Print Statement'}
@@ -185,29 +179,31 @@ export const Header = ({
               >
                 <Printer className="w-4 h-4" />
               </button>
-              {isAdmin && (
-                <>
-                  <button 
-                    onClick={onExportBackup}
-                    title={isGu ? 'બેકઅપ ફાઈલ ડાઉનલોડ (JSON)' : 'Download Backup'}
-                    className="p-1 hover:bg-white/20 rounded text-orange-100 hover:text-white transition cursor-pointer"
-                  >
-                    <Download className="w-4 h-4" />
-                  </button>
-                  <label 
-                    title={isGu ? 'બેકઅપ ફાઈલ રિસ્ટોર કરો' : 'Restore Backup'}
-                    className="p-1 hover:bg-white/20 rounded text-orange-100 hover:text-white transition cursor-pointer"
-                  >
-                    <Upload className="w-4 h-4" />
-                    <input 
-                      type="file" 
-                      accept=".json" 
-                      onChange={onImportBackup} 
-                      className="hidden" 
-                    />
-                  </label>
-                </>
-              )}
+              <button 
+                onClick={onExportBackup}
+                title={isGu ? 'બેકઅપ ફાઈલ ડાઉનલોડ (JSON)' : 'Download Backup'}
+                className="p-1 hover:bg-white/20 rounded text-orange-100 hover:text-white transition cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+              </button>
+              <label 
+                onClick={(e) => {
+                  if (!isAdmin) {
+                    e.preventDefault();
+                    onOpenAdminLogin?.(isGu ? 'ફક્ત એડમિન જ બેકઅપ રિસ્ટોર કરી શકે છે.' : 'Only Admin can restore backup.');
+                  }
+                }}
+                title={isGu ? 'બેકઅપ ફાઈલ રિસ્ટોર કરો' : 'Restore Backup'}
+                className="p-1 hover:bg-white/20 rounded text-orange-100 hover:text-white transition cursor-pointer"
+              >
+                <Upload className="w-4 h-4" />
+                <input 
+                  type="file" 
+                  accept=".json" 
+                  onChange={onImportBackup} 
+                  className="hidden" 
+                />
+              </label>
             </div>
 
           </div>

@@ -23,7 +23,8 @@ export const MemberPassbookView = ({
   lang,
   isAdmin = false,
   onOpenPaymentModal,
-  onDeleteMember
+  onDeleteMember,
+  onRequireAdminMessage
 }) => {
   const isGu = lang === 'gu';
   const [searchTerm, setSearchTerm] = useState('');
@@ -115,10 +116,10 @@ export const MemberPassbookView = ({
                   </div>
                 </div>
 
-                {isAdmin && (
-                  <div className="flex items-center gap-1.5 flex-shrink-0">
-                    {/* Quick WhatsApp Reminder if active month pending (Admin Only) */}
-                    {!isActiveMonthPaid && member.phone && (
+                <div className="flex items-center gap-1.5 flex-shrink-0">
+                  {/* Quick WhatsApp Reminder (Visible to all, Admin PIN required to send) */}
+                  {!isActiveMonthPaid && member.phone && (
+                    isAdmin ? (
                       <a
                         href={createPersonalReminderUrl(member, activeMonthObj, target, settings)}
                         target="_blank"
@@ -128,19 +129,28 @@ export const MemberPassbookView = ({
                       >
                         <MessageCircle className="w-4 h-4" />
                       </a>
-                    )}
-                    {onDeleteMember && (
+                    ) : (
                       <button
                         type="button"
-                        onClick={() => onDeleteMember(member.id, member.name)}
-                        title={isGu ? 'સભ્ય કાઢી નાખો' : 'Delete Member'}
-                        className="p-2 rounded-xl bg-rose-50 text-rose-500 hover:bg-rose-600 hover:text-white transition flex-shrink-0 cursor-pointer shadow-xs"
+                        onClick={() => onRequireAdminMessage?.(member)}
+                        title={isGu ? 'WhatsApp Reminder મોકલો (ફક્ત એડમિન)' : 'Send Reminder (Admin Only)'}
+                        className="p-2 rounded-xl bg-emerald-50 text-emerald-600 hover:bg-emerald-600 hover:text-white transition flex-shrink-0 cursor-pointer shadow-xs"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <MessageCircle className="w-4 h-4" />
                       </button>
-                    )}
-                  </div>
-                )}
+                    )
+                  )}
+                  {onDeleteMember && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteMember(member.id, member.name)}
+                      title={isGu ? 'સભ્ય કાઢી નાખો' : 'Delete Member'}
+                      className="p-2 rounded-xl bg-rose-50 text-rose-500 hover:bg-rose-600 hover:text-white transition flex-shrink-0 cursor-pointer shadow-xs"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Progress Summary */}
@@ -218,31 +228,35 @@ export const MemberPassbookView = ({
                                 {p.date && (
                                   <span className="text-slate-400 text-[10px]">{p.date}</span>
                                 )}
-                                {isAdmin && member.phone && (
-                                  <a
-                                    href={createPaymentReceiptUrl(member, m, p, settings)}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    title={isGu ? 'વોટ્સએપ રસીદ મોકલો' : 'Share Receipt'}
-                                    className="p-1 text-slate-400 hover:text-emerald-600"
-                                  >
-                                    <Share2 className="w-3 h-3" />
-                                  </a>
+                                {member.phone && (
+                                  isAdmin ? (
+                                    <a
+                                      href={createPaymentReceiptUrl(member, m, p, settings)}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      title={isGu ? 'વોટ્સએપ રસીદ મોકલો' : 'Share Receipt'}
+                                      className="p-1 text-slate-400 hover:text-emerald-600"
+                                    >
+                                      <Share2 className="w-3 h-3" />
+                                    </a>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => onRequireAdminMessage?.(member)}
+                                      title={isGu ? 'વોટ્સએપ રસીદ મોકલો (ફક્ત એડમિન)' : 'Share Receipt (Admin Only)'}
+                                      className="p-1 text-slate-400 hover:text-emerald-600 cursor-pointer"
+                                    >
+                                      <Share2 className="w-3 h-3" />
+                                    </button>
+                                  )
                                 )}
                               </>
-                            ) : isAdmin ? (
+                            ) : (
                               <button
                                 onClick={() => onOpenPaymentModal(member, m)}
                                 className="text-rose-600 hover:text-rose-800 font-bold bg-rose-50 px-2 py-0.5 rounded cursor-pointer"
                               >
                                 {isGu ? 'બાકી - જમા કરો' : 'Pending - Pay'}
-                              </button>
-                            ) : (
-                              <button
-                                onClick={() => onOpenPaymentModal(member, m)}
-                                className="text-rose-600 font-bold bg-rose-50 px-2 py-0.5 rounded cursor-pointer"
-                              >
-                                {isGu ? 'બાકી (Due)' : 'Pending'}
                               </button>
                             )}
                           </div>

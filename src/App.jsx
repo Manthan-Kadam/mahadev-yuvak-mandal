@@ -74,6 +74,7 @@ export function App() {
   const lastMutationTimeRef = useRef(0);
   const isSyncingMutationRef = useRef(false);
   const hasLocalMutationRef = useRef(false);
+  const pendingAdminActionRef = useRef(null);
 
   const markLocalMutation = () => {
     mutationSeqRef.current += 1;
@@ -81,8 +82,12 @@ export function App() {
     hasLocalMutationRef.current = true;
   };
 
-  const requireAdminAction = (reason) => {
-    if (isAdmin) return true;
+  const requireAdminAction = (reason, onSuccessAction = null) => {
+    if (isAdmin) {
+      if (onSuccessAction) onSuccessAction();
+      return true;
+    }
+    pendingAdminActionRef.current = onSuccessAction || null;
     setAdminPromptReason(reason || '');
     setIsAdminLoginOpen(true);
     return false;
@@ -163,10 +168,15 @@ export function App() {
     };
   }, []);
 
-  const handleAdminUnlock = () => {
+  const handleAdminUnlock = async () => {
     setIsAdmin(true);
     setAdminPromptReason('');
-    fetchServerData(true);
+    await fetchServerData(true);
+    const pendingAction = pendingAdminActionRef.current;
+    pendingAdminActionRef.current = null;
+    if (typeof pendingAction === 'function') {
+      pendingAction();
+    }
   };
 
   const handleLockAdmin = () => {
@@ -323,13 +333,13 @@ export function App() {
   };
 
   const handleClearMembers = () => {
-    if (!requireAdminAction(isGu ? 'ફક્ત એડમિન જ યાદી સાફ કરી શકે છે.' : 'Admin only action.')) return;
-    setDeleteModalState({
+    const openClear = () => setDeleteModalState({
       isOpen: true,
       mode: 'clear',
       member: null,
       totalPaid: 0
     });
+    if (!requireAdminAction(isGu ? 'ફક્ત એડમિન જ યાદી સાફ કરી શકે છે.' : 'Admin only action.', openClear)) return;
   };
 
   const handleConfirmClearAll = async () => {
@@ -376,17 +386,18 @@ export function App() {
   };
 
   const handleDeleteMember = (id) => {
-    if (!requireAdminAction(isGu ? 'ફક્ત એડમિન જ સભ્યને ડિલીટ કરી શકે છે.' : 'Only Admin can delete members.')) return;
     const memberToDelete = members.find(m => m.id === id);
     if (!memberToDelete) return;
-
-    const totalPaid = computeMemberTotalPaid(memberToDelete);
-    setDeleteModalState({
-      isOpen: true,
-      mode: 'single',
-      member: memberToDelete,
-      totalPaid
-    });
+    const openDelete = () => {
+      const totalPaid = computeMemberTotalPaid(memberToDelete);
+      setDeleteModalState({
+        isOpen: true,
+        mode: 'single',
+        member: memberToDelete,
+        totalPaid
+      });
+    };
+    if (!requireAdminAction(isGu ? 'ફક્ત એડમિન જ સભ્યને ડિલીટ કરી શકે છે.' : 'Only Admin can delete members.', openDelete)) return;
   };
 
   const handleConfirmSingleDelete = async (memberToDelete) => {
@@ -482,25 +493,32 @@ export function App() {
   };
 
   const handleOpenEditMember = (member) => {
-    if (!requireAdminAction(isGu ? 'ફક્ત એડમિન જ સભ્યની વિગત બદલી શકે છે.' : 'Only Admin can edit members.')) return;
-    setEditingMember(member);
-    setIsAddMemberOpen(true);
+    const openEdit = () => {
+      setEditingMember(member);
+      setIsAddMemberOpen(true);
+    };
+    if (!requireAdminAction(isGu ? 'ફક્ત એડમિન જ સભ્યની વિગત બદલી શકે છે.' : 'Only Admin can edit members.', openEdit)) return;
   };
 
   const handleOpenAddMember = () => {
-    if (!requireAdminAction(isGu ? 'નવા સભ્ય ઉમેરવા એડમિન લોગિન કરો (સભ્ય જાતે "✨ જાતે જોડાઓ" બટનથી જોડાઈ શકે છે).' : 'Admin login required (members can self-join via Join button).')) return;
-    setEditingMember(null);
-    setIsAddMemberOpen(true);
+    const openAdd = () => {
+      setEditingMember(null);
+      setIsAddMemberOpen(true);
+    };
+    if (!requireAdminAction(isGu ? 'નવા સભ્ય ઉમેરવા એડમિન લોગિન કરો (સભ્ય જાતે "✨ જાતે જોડાઓ" બટનથી જોડાઈ શકે છે).' : 'Admin login required to add members.', openAdd)) return;
   };
 
   const handleOpenPaymentModal = (member, month) => {
+    const openPay = () => {
+      setPaymentModalData({ member, month });
+      setIsPaymentOpen(true);
+    };
     if (!requireAdminAction(
       isGu
         ? 'ફક્ત એડમિન (મંથન કદમ / ખજાનચી) જ ફાળો જમા કરી શકે છે અથવા પાવતી મોકલી શકે છે. જો તમે ફાળો ભરવા માંગતા હો, તો નીચે "UPI / QR" પર ક્લિક કરો.'
-        : 'Only Admin can record payments or send WhatsApp receipts. Please click "UPI / QR" below to pay.'
+        : 'Only Admin can record payments or send WhatsApp receipts. Please click "UPI / QR" below to pay.',
+      openPay
     )) return;
-    setPaymentModalData({ member, month });
-    setIsPaymentOpen(true);
   };
 
   const handleSavePayment = (memberId, monthId, paymentData) => {
@@ -657,16 +675,26 @@ export function App() {
         lang={lang}
         setLang={setLang}
         isAdmin={isAdmin}
-        onOpenAdminLogin={() => {
-          setAdminPromptReason('');
+        onOpenAdminLogin={(customReason) => {
+          pendingAdminActionRef.current = null;
+          setAdminPromptReason(typeof customReason === 'string' ? customReason : '');
           setIsAdminLoginOpen(true);
         }}
         onLockAdmin={handleLockAdmin}
         onOpenAddMember={handleOpenAddMember}
         onOpenSelfJoin={() => setIsSelfJoinOpen(true)}
-        onOpenWhatsAppReport={() => requireAdminAction() && setIsWhatsAppOpen(true)}
-        onOpenAutoReminder={() => requireAdminAction() && setIsAutoReminderOpen(true)}
-        onOpenBotModal={() => requireAdminAction() && setIsBotModalOpen(true)}
+        onOpenWhatsAppReport={() => requireAdminAction(
+          isGu ? 'ફક્ત એડમિન જ વોટ્સએપ રિપોર્ટ અને રીમાઇન્ડર મેસેજ મોકલી શકે છે.' : 'Only Admin can send WhatsApp reports and reminders.',
+          () => setIsWhatsAppOpen(true)
+        )}
+        onOpenAutoReminder={() => requireAdminAction(
+          isGu ? 'ફક્ત એડમિન જ ૧ તારીખ રીમાઇન્ડર મેસેજ મોકલી શકે છે.' : 'Only Admin can open Reminder Queue and send messages.',
+          () => setIsAutoReminderOpen(true)
+        )}
+        onOpenBotModal={() => requireAdminAction(
+          isGu ? 'ફક્ત એડમિન જ ઓટો બોટથી મેસેજ મોકલી શકે છે.' : 'Only Admin can use Auto Bot Dispatch.',
+          () => setIsBotModalOpen(true)
+        )}
         onOpenUpiSettings={() => setIsUpiSettingsOpen(true)}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
@@ -689,14 +717,19 @@ export function App() {
           lang={lang}
         />
 
-        {/* 1st of Month Auto-Reminder Banner (Admin Only) */}
+        {/* 1st of Month Auto-Reminder Banner (Visible to all, Admin PIN required to send) */}
         <MonthlyReminderBanner
           members={members}
           activeMonthObj={months.find(m => m.id === activeMonth) || months[0]}
           settings={settings}
-          isAdmin={isAdmin}
-          onOpenAutoReminderQueue={() => requireAdminAction() && setIsAutoReminderOpen(true)}
-          onOpenBotModal={() => requireAdminAction() && setIsBotModalOpen(true)}
+          onOpenAutoReminderQueue={() => requireAdminAction(
+            isGu ? 'ફક્ત એડમિન જ રીમાઇન્ડર લિસ્ટમાંથી મેસેજ મોકલી શકે છે.' : 'Only Admin can dispatch Reminder Queue messages.',
+            () => setIsAutoReminderOpen(true)
+          )}
+          onOpenBotModal={() => requireAdminAction(
+            isGu ? 'ફક્ત એડમિન જ ઓટો બોટથી મેસેજ મોકલી શકે છે.' : 'Only Admin can use Auto Bot Dispatch.',
+            () => setIsBotModalOpen(true)
+          )}
           lang={lang}
         />
 
@@ -715,8 +748,16 @@ export function App() {
             onDeleteMember={handleDeleteMember}
             onOpenAddMember={handleOpenAddMember}
             onOpenSelfJoin={() => setIsSelfJoinOpen(true)}
-            onOpenArchive={() => requireAdminAction() && setIsArchiveOpen(true)}
+            onOpenArchive={() => requireAdminAction(
+              isGu ? 'ફક્ત એડમિન જ આર્કાઇવ હિસાબ જોઈ શકે છે.' : 'Only Admin can view Archive.',
+              () => setIsArchiveOpen(true)
+            )}
             onClearMembers={handleClearMembers}
+            onRequireAdminMessage={(member) => requireAdminAction(
+              isGu
+                ? `ફક્ત એડમિન (મંથન કદમ) જ ${member?.name || 'સભ્ય'} ને WhatsApp રીમાઇન્ડર મેસેજ મોકલી શકે છે.`
+                : 'Only Admin can send WhatsApp reminder messages.'
+            )}
           />
         )}
 
@@ -728,6 +769,7 @@ export function App() {
             onDeleteExpense={handleDeleteExpense}
             totalCollections={totalCollections}
             isAdmin={isAdmin}
+            onRequireAdmin={requireAdminAction}
             lang={lang}
           />
         )}
@@ -743,6 +785,11 @@ export function App() {
             isAdmin={isAdmin}
             onOpenPaymentModal={handleOpenPaymentModal}
             onDeleteMember={handleDeleteMember}
+            onRequireAdminMessage={(member) => requireAdminAction(
+              isGu
+                ? `ફક્ત એડમિન (મંથન કદમ) જ ${member?.name || 'સભ્ય'} ને WhatsApp મેસેજ મોકલી શકે છે.`
+                : 'Only Admin can send WhatsApp messages.'
+            )}
           />
         )}
 
@@ -996,6 +1043,7 @@ export function App() {
         onClose={() => {
           setIsAdminLoginOpen(false);
           setAdminPromptReason('');
+          pendingAdminActionRef.current = null;
         }}
         onLoginSuccess={handleAdminUnlock}
         onOpenUpiQr={() => setIsUpiSettingsOpen(true)}
